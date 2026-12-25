@@ -58,6 +58,7 @@ export function manageableRow(config, actor, id) {
 export function applyAccountAction(config, actor, action) {
   const row = manageableRow(config, actor, action.id);
   if (action.action === 'remove') {
+    if (actor.kind === 'member' && row.disabledBy === 'admin') throw new AccountActionError('An administrator disabled this account.', 403);
     const accounts = config.accounts ?? [];
     accounts.splice(accounts.indexOf(row), 1);
     return { removed: row.id };

@@ -648,7 +648,8 @@ function bootWorkspace(document, window, fetch, localStorage, helpers, i18n) {
       state.removing = account; renderAccountRemoval(); message('accountRemoveError', function () { return ''; }); $('accountRemoveDialog').showModal();
     }, cls);
     remove.setAttribute('aria-label', t('Remove {account}', { account: account.name }));
-    remove.disabled = state.accountBusy;
+    remove.disabled = state.accountBusy || (memberMode() && account.disabledBy === 'admin');
+    if (memberMode() && account.disabledBy === 'admin') remove.title = t('Disabled by an administrator');
     return remove;
   }
   /** @param {string} provider */

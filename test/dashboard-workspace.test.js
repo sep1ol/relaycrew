@@ -1073,3 +1073,25 @@ test('without team mode the accounts list is not served and no card offers Remov
   assert.equal(cards.length, 1);
   assert.equal(cards[0].querySelectorAll('button').some(button => button.textContent === 'Remove'), false);
 });
+
+test('a member sees Remove greyed out on an account an administrator disabled, with the same explanation as Enable, and enabled on its own disabled account', async () => {
+  const member = memberPage();
+  await member.answer(200, { accounts: [ownAccount({ id: 'by-admin', disabled: true, disabledBy: 'admin' }), ownAccount({ id: 'self', name: 'Self disabled', disabled: true })] });
+  await member.answer(200, emptyPool);
+  const rows = member.$('myAccountsContent').querySelectorAll('tr');
+  const removeFor = row => row.querySelectorAll('button').find(button => button.textContent === 'Remove');
+  const enableFor = row => row.querySelectorAll('button').find(button => button.textContent === 'Enable');
+  const [adminRow, selfRow] = rows.slice(1);
+  assert.equal(removeFor(adminRow).disabled, true);
+  assert.equal(enableFor(adminRow).disabled, true);
+  assert.equal(enableFor(adminRow).title, 'Disabled by an administrator');
+  assert.equal(removeFor(adminRow).title, 'Disabled by an administrator');
+  assert.equal(removeFor(selfRow).disabled, false);
+
+  const admin = boot({ locale: null });
+  await admin.answer(200, { ...team(), accounts: [ownAccount({ id: 'by-admin', disabled: true, disabledBy: 'admin' })] });
+  await admin.navigate('accounts'); await admin.answer(200, { accounts: [ownAccount({ id: 'by-admin', disabled: true, disabledBy: 'admin' })] }); await admin.answer(200, emptyPool);
+  const card = admin.document.createElement('div');
+  assert.equal(admin.window.RelayWorkspace.accountControls({ id: 'by-admin', name: 'Personal subscription', provider: 'anthropic' }, card), true);
+  assert.equal(card.querySelectorAll('button').find(button => button.textContent === 'Remove').disabled, false);
+});
