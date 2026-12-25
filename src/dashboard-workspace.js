@@ -5,7 +5,7 @@
  * @typedef {{requests?: number, connections?: number, inputTokens?: number, outputTokens?: number}} UsageCounters
  * @typedef {UsageCounters & {windows?: Record<string, UsageCounters>}} UsageEntry
  * @typedef {{kind?: string, refused?: string[]}} WorkspaceCaller
- * @typedef {{id?: string|null, name: string, provider?: string, disabled?: boolean, unavailable?: boolean}} WorkspaceAccount
+ * @typedef {{id?: string|null, name: string, provider?: string, disabled?: boolean, status?: string, unavailable?: string|boolean|null}} WorkspaceAccount
  * @typedef {{id?: string, session: string, account: string}} SessionPin
  * @typedef {Object} WorkspaceStatus
  * @property {boolean} [dashboardPreview]
@@ -63,7 +63,7 @@
  * @typedef {{provider: import('./pool-view.js').PoolProvider, label: string, icon: PoolIcon, used: number|null, tone: 'ok'|'warn'|'bad'|'none', ready: number, total: number}} PoolPillGroup
  * @typedef {{getElementById: (id: string) => any, querySelectorAll: (selector: string) => any[], createElement: (tag: string) => any, createElementNS: (namespace: string, tag: string) => any, title: string, documentElement?: any, activeElement?: any, hidden?: boolean, addEventListener?: (name: string, listener: (event: WorkspaceEvent) => void, capture?: boolean) => void}} WorkspaceDocument
  * @typedef {{preventDefault: () => void, key?: string, currentTarget: any, target?: any, relatedTarget?: any, pointerType?: string}} WorkspaceEvent
- * @typedef {{update: (status: WorkspaceStatus) => void, failed: (text: string) => void, signedOut: () => void, accountControls: (account: WorkspaceAccount, target: any) => boolean, renderAccounts?: () => void, refresh?: () => Promise<WorkspaceStatus|null>}} WorkspaceController
+ * @typedef {{update: (status: WorkspaceStatus) => void, failed: (text: string) => void, signedOut: () => void, accountControls: (account: WorkspaceAccount, target: any) => boolean, removeControl?: (account: WorkspaceAccount) => any, renderAccounts?: () => void, refresh?: () => Promise<WorkspaceStatus|null>}} WorkspaceController
  * @typedef {{location: {hash: string}, navigator: {clipboard?: {writeText: (text: string) => Promise<void>}}, innerWidth?: number, innerHeight?: number, addEventListener: (name: string, listener: () => void) => void, setTimeout: (callback: () => void, delay: number) => number, clearTimeout: (timer: number) => void, getComputedStyle?: (element: any) => {backgroundColor: string, getPropertyValue?: (key: string) => string}, RelayWorkspace: WorkspaceController}} WorkspaceWindow
  * @typedef {{workspaceDistribution: typeof workspaceDistribution, historyDistribution: typeof historyDistribution, validHistory: typeof validHistory, workspaceAdmin: typeof workspaceAdmin, historyPath: typeof historyPath, createSeriesColors: typeof createSeriesColors, poolPillGroups: typeof poolPillGroups}} WorkspaceHelpers
  * @typedef {{getItem: (key: string) => string|null, setItem: (key: string, value: string) => void}} ColorStorage
@@ -637,14 +637,30 @@ function bootWorkspace(document, window, fetch, localStorage, helpers, i18n) {
       var share = button(account.sharing === 'private' ? t('Share with the pool') : t('Make private'), function () { return changeAccount(account, { sharing: account.sharing === 'private' ? 'pool' : 'private' }); });
       share.disabled = state.accountBusy; actions.appendChild(share);
     }
+    actions.appendChild(removeButton(account));
+    actions.querySelectorAll('button').forEach(/** @param {any} control @param {number} index */ function (control, index) { control.setAttribute('data-workspace-focus', JSON.stringify(['account', account.id, index])); });
+    return actions;
+  }
+  /** @param {TeamAccount} account @param {string} [cls] */
+  function removeButton(account, cls) {
     var remove = button(t('Remove'), function () {
       if (state.accountBusy) return;
       state.removing = account; renderAccountRemoval(); message('accountRemoveError', function () { return ''; }); $('accountRemoveDialog').showModal();
-    });
+    }, cls);
     remove.setAttribute('aria-label', t('Remove {account}', { account: account.name }));
-    remove.disabled = state.accountBusy; actions.appendChild(remove);
-    actions.querySelectorAll('button').forEach(/** @param {any} control @param {number} index */ function (control, index) { control.setAttribute('data-workspace-focus', JSON.stringify(['account', account.id, index])); });
-    return actions;
+    remove.disabled = state.accountBusy;
+    return remove;
+  }
+  /** @param {string} provider */
+  function providerName(provider) { return provider === 'anthropic' || provider === 'claude' ? 'Claude' : provider === 'codex' ? 'ChatGPT/Codex' : provider === 'grok' ? 'Grok' : provider; }
+  /** True when the account is the only working shared one of its provider: operator accounts and members' pool-shared accounts, as the pool lists them. @param {TeamAccount} account */
+  function lastWorkingOf(account) {
+    var fleet = (state.status && state.status.accounts) || [];
+    var working = (state.accountRows || []).filter(function (row) {
+      var entry = fleet.find(function (item) { return item.id === row.id; });
+      return row.provider === account.provider && (!row.owner || row.sharing === 'pool') && !row.disabled && entry && !entry.disabled && !entry.unavailable && entry.status !== 'error';
+    });
+    return working.length === 1 && working[0].id === account.id;
   }
   /** @param {TeamAccount[]} accounts @param {boolean} owner */
   function accountTable(accounts, owner) {
@@ -655,7 +671,7 @@ function bootWorkspace(document, window, fetch, localStorage, helpers, i18n) {
     var body = node('tbody');
     accounts.forEach(function (account) {
       var row = node('tr');
-      var values = [account.name, account.provider === 'anthropic' || account.provider === 'claude' ? 'Claude' : account.provider === 'codex' ? 'ChatGPT/Codex' : account.provider === 'grok' ? 'Grok' : account.provider];
+      var values = [account.name, providerName(account.provider)];
       if (owner) values.push(account.owner || '');
       values.push(sharingLabel(account), account.disabledBy === 'admin' ? t('Disabled by an administrator') : account.disabled ? t('Disabled') : t('Enabled'));
       values.forEach(function (value) { row.appendChild(node('td', '', value)); });
@@ -834,13 +850,31 @@ function bootWorkspace(document, window, fetch, localStorage, helpers, i18n) {
   function accountControls(account, target) {
     if (!admin()) return false;
     if (!state.accountRows) return state.view === 'accounts';
-    var matches = state.accountRows.filter(function (entry) { return account.id ? entry.id === account.id : entry.name === account.name && entry.provider === (account.provider || 'anthropic'); });
-    if (matches.length > 1) return true;
-    var row = matches[0];
+    var row = accountRowFor(account);
     if (!row?.owner) return false;
     target.appendChild(node('span', 'muted', t('Owner: {owner}', { owner: row.owner })));
     target.appendChild(node('span', 'muted', t('Sharing: {sharing}', { sharing: sharingLabel(row) })));
     target.appendChild(accountActions(row)); return true;
+  }
+  /** The accounts-list row of a fleet account: by id, or by a name and provider that exactly one row carries.
+   * @param {WorkspaceAccount} account @returns {TeamAccount|null} */
+  function accountRowFor(account) {
+    var rows = state.accountRows || [];
+    if (account.id) return rows.find(function (row) { return row.id === account.id; }) || null;
+    var named = rows.filter(function (row) { return row.name === account.name && row.provider === (account.provider || 'anthropic'); });
+    return named.length === 1 ? named[0] : null;
+  }
+  /** Called by the fleet card renderer as its last action: the administrator's Remove for a row whose owner controls are not drawn.
+   * @param {WorkspaceAccount} account @returns {any} */
+  function removeControl(account) {
+    if (!admin() || !accountApiAvailable || !state.accountRows) return null;
+    var row = accountRowFor(account);
+    if (row?.owner) return null;
+    var target = row || account;
+    if (!target.id) return null;
+    var remove = removeButton(/** @type {TeamAccount} */ (target), 'act');
+    remove.setAttribute('data-workspace-focus', JSON.stringify(['account', target.id, 'remove']));
+    return remove;
   }
   /** @param {TeamAccount} account @param {{disabled?: boolean, sharing?: string}} change */
   async function changeAccount(account, change) {
@@ -863,7 +897,12 @@ function bootWorkspace(document, window, fetch, localStorage, helpers, i18n) {
     if (!memberMode() && window.RelayWorkspace.refresh) window.RelayWorkspace.refresh();
   }
   function renderAccountRemoval() {
-    if (state.removing) $('accountRemoveTitle').textContent = t('Remove {account}?', { account: state.removing.name });
+    var account = state.removing;
+    if (!account) return;
+    $('accountRemoveTitle').textContent = t('Remove {account} ({provider})?', { account: account.name, provider: providerName(account.provider) });
+    var last = lastWorkingOf(account);
+    $('accountRemoveLast').textContent = last ? t('This is the last working {provider} account in the pool.', { provider: providerName(account.provider) }) : '';
+    $('accountRemoveLast').hidden = !last;
   }
   $('accountRemoveConfirm').addEventListener('click', async function () {
     if (!state.removing || state.accountBusy || (!memberMode() && !admin())) return;
@@ -1324,7 +1363,7 @@ function bootWorkspace(document, window, fetch, localStorage, helpers, i18n) {
   i18n.onChange(refreshPresentation);
   window.addEventListener('hashchange', navigate);
   document.addEventListener?.('visibilitychange', function () { loadPool(); });
-  window.RelayWorkspace = { update: update, failed: failed, signedOut: signedOut, accountControls: accountControls };
+  window.RelayWorkspace = { update: update, failed: failed, signedOut: signedOut, accountControls: accountControls, removeControl: removeControl };
   navigate();
 }
 

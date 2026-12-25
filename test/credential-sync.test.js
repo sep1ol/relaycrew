@@ -107,7 +107,7 @@ function setup(entries, { store = makeStore(), signedIn = true, refresh, minted 
     evictAccount: (account) => { evicted.push(account.name); am.removeAccount(account.index); },
   });
   am.setRefreshCoordinator((account, refresh, info) => sync.coordinateRefresh(account, refresh, info)); // as index.js wires it
-  am.onAccountRemoved((account) => { removals.push(sync.onAccountRemoved(account)); });
+  am.onAccountRemoved((account) => { removals.push(sync.removed(account)); }); // as index.js wires it
   const recoveries = [];
   am.onAccountError((account) => { recoveries.push(sync.onAccountError(account)); });
   if (minted) for (const a of am.accounts) a._minted = true;
@@ -1070,4 +1070,41 @@ test('the daily pass is scheduled and stopped', async () => {
   sync.stop();
   assert.equal(sync._timer, null);
   assert.deepEqual(sync.summary(), { lastSyncAt: store.now(), lastError: null, rows: 1, tombstones: 0, signInNeeded: 0 });
+});
+
+test('a reload pass after two operator accounts are removed keeps both gone while their tombstone writes are slow', async () => {
+  const memory = makeStore();
+  let land;
+  const gate = new Promise((resolve) => { land = resolve; });
+  const store = { ...memory, api: async (method, path, params, opts) => { if (method === 'PATCH') await gate; return memory.api(method, path, params, opts); } };
+  const f = setup([claude('ops-a'), claude('ops-b')], { store });
+  await f.sync.sync('start');
+  assert.equal(memory.rows.size, 2);
+  f.am.removeAccount(1);
+  f.am.removeAccount(0);
+  const pass = f.sync.syncAfterRemovals('reload');
+  await new Promise((resolve) => { setTimeout(resolve, 20); });
+  land();
+  await pass;
+  await f.settled();
+  assert.deepEqual(f.am.accounts.map((a) => a.name), []);
+  assert.deepEqual(f.admitted.map((entry) => entry.name), []);
+  assert.deepEqual([...memory.rows.values()].map((row) => JSON.parse(row.Data)._deleted != null), [true, true]);
+});
+
+test('a failed tombstone write is logged and does not hold back the reload pass', async () => {
+  const memory = makeStore();
+  const store = { ...memory, api: async (method, path, params, opts) => {
+    if (method === 'PATCH') throw Object.assign(new Error('store refused the write'), { code: 503 });
+    return memory.api(method, path, params, opts);
+  } };
+  const f = setup([claude('ops-a')], { store });
+  await f.sync.sync('start');
+  const listedBefore = memory.calls.length;
+  f.am.removeAccount(0);
+  const outcome = await f.sync.syncAfterRemovals('reload');
+  await f.settled();
+  assert.equal(outcome.signedIn, true);
+  assert.ok(memory.calls.slice(listedBefore).some((call) => call.method === 'GET' && call.path === 'User/Credential'), 'the pass listed the store');
+  assert.ok(f.logs.some((line) => line.includes('could not record the removal of "ops-a"')));
 });

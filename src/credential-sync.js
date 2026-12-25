@@ -334,6 +334,8 @@ export class CredentialSync {
     this.rows = new Map();
     /** @type {Promise<any>|null} */
     this._syncing = null;
+    /** Tombstone writes started by removals and not yet settled. @type {Set<Promise<boolean>>} */
+    this.removals = new Set();
     /** @type {NodeJS.Timeout|null} */
     this._timer = null;
     this.lastSyncAt = null;
@@ -395,6 +397,33 @@ export class CredentialSync {
     if (this._syncing) return this._syncing;
     this._syncing = this._sync(reason).finally(() => { this._syncing = null; });
     return this._syncing;
+  }
+
+  /**
+   * A pass that reads the store only after every removal begun so far has
+   * written its tombstone, and after a pass already running has finished: that
+   * pass may have read the store before a tombstone landed and admit the
+   * account again. Its failure is the caller's, as with sync().
+   *
+   * @param {string} [reason]
+   */
+  async syncAfterRemovals(reason = 'manual') {
+    await Promise.allSettled([...this.removals]);
+    if (this._syncing) await this._syncing.catch(() => {});
+    return this.sync(reason);
+  }
+
+  /**
+   * Start the tombstone write for an account that left the fleet. It never
+   * rejects; passes wait for it through syncAfterRemovals.
+   * @param {Record<string, any>} account
+   * @returns {Promise<boolean>}
+   */
+  removed(account) {
+    const pending = this.onAccountRemoved(account).catch(() => false);
+    this.removals.add(pending);
+    pending.then(() => { this.removals.delete(pending); });
+    return pending;
   }
 
   /** @param {string} reason */

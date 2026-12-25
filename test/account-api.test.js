@@ -108,6 +108,48 @@ test('members add, list, update and remove accounts through the real server gate
   assert.deepEqual((await f.request()).body.accounts, []);
 });
 
+async function addMemberAccount(f, key, code, sharing) {
+  const login = await f.request('/relaycrew/accounts/login', key, { provider: 'codex', sharing });
+  const added = await f.request('/relaycrew/accounts/login/complete', key, { id: login.body.login.id, code });
+  assert.equal(added.status, 200);
+  return added.body.account.id;
+}
+
+async function seedOperatorAccount(f) {
+  const disk = await loadConfig();
+  disk.accounts.push({ id: 'operator', name: 'operator-key', type: 'apikey', apiKey: 'sk-operator-secret' });
+  await saveConfig(disk);
+  assert.equal((await f.request('/relaycrew/reload', 'admin-secret', {})).status, 200);
+}
+
+test('an administrator removes any account, a member only its own, and no answer carries a secret', async t => {
+  const f = await fixture(t);
+  const alice = await addMemberAccount(f, 'alice-key', 'alice', 'pool');
+  const bob = await addMemberAccount(f, 'bob-key', 'bob', 'private');
+  await seedOperatorAccount(f);
+  assert.equal(f.manager.accounts.length, 3);
+  const refusal = await f.request('/relaycrew/accounts/remove', 'bob-key', { id: alice });
+  assert.equal(refusal.status, 403);
+  assert.deepEqual(refusal.body, { ok: false, error: 'That account is not yours.' });
+  const unknown = await f.request('/relaycrew/accounts/remove', 'bob-key', { id: 'unknown' });
+  const operator = await f.request('/relaycrew/accounts/remove', 'bob-key', { id: 'operator' });
+  assert.deepEqual([unknown.status, unknown.body], [refusal.status, refusal.body]);
+  assert.deepEqual([operator.status, operator.body], [refusal.status, refusal.body]);
+  const ownedByOther = await f.request('/relaycrew/accounts/remove', 'admin-secret', { id: bob });
+  assert.equal(ownedByOther.status, 200);
+  assert.deepEqual([ownedByOther.body.removed, ownedByOther.body.applied], [bob, true]);
+  const unowned = await f.request('/relaycrew/accounts/remove', 'admin-secret', { id: 'operator' });
+  assert.equal(unowned.status, 200);
+  assert.deepEqual([unowned.body.removed, unowned.body.applied], ['operator', true]);
+  const own = await f.request('/relaycrew/accounts/remove', 'alice-key', { id: alice });
+  assert.equal(own.status, 200);
+  assert.equal(own.body.removed, alice);
+  assert.deepEqual((await f.request('/relaycrew/accounts', 'admin-secret')).body.accounts, []);
+  assert.deepEqual((await loadConfig()).accounts, []);
+  assert.equal(f.manager.accounts.length, 0);
+  for (const response of [refusal, unknown, operator, ownedByOther, unowned, own]) assert.equal(JSON.stringify(response.body).includes('secret'), false);
+});
+
 test('account HTTP validation, CSRF, pending-login errors and non-team boundaries', async t => {
   const f = await fixture(t);
   for (const route of ['/relaycrew/accounts/login', '/teamrouter/accounts/login', '/%74eamclaude/accounts/login', '/relaycrew/%61ccounts/login']) {

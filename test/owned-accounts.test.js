@@ -12,8 +12,11 @@ test('account actions and views enforce ownership and redact credentials', () =>
   const before = JSON.parse(JSON.stringify(config));
   for (const id of ['unknown', 'operator']) assert.throws(() => manageableRow(config, alice, id), { status: 403, message: 'That account is not yours.' });
   assert.throws(() => applyAccountAction(config, admin, { action: 'update', id: 'operator', sharing: 'pool', disabled: true }), { status: 400 });
-  assert.throws(() => applyAccountAction(config, admin, { action: 'remove', id: 'operator' }), { status: 400, message: 'Remove operator accounts with relaycrew remove.' });
+  assert.throws(() => applyAccountAction(config, alice, { action: 'remove', id: 'operator' }), { status: 403, message: 'That account is not yours.' });
   assert.deepEqual(config, before);
+  const copy = JSON.parse(JSON.stringify(config));
+  assert.deepEqual(applyAccountAction(copy, admin, { action: 'remove', id: 'operator' }), { removed: 'operator' });
+  assert.deepEqual(copy.accounts.map(row => row.id), ['alice']);
   assert.equal(validateSharing('pool'), 'pool');
   assert.throws(() => validateSharing('operator'), { status: 400 });
   assert.deepEqual(accountViews(config, alice), [{ id: 'alice', name: 'Alice', provider: 'codex', owner: 'alice', sharing: 'private', disabled: false }]);

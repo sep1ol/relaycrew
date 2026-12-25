@@ -1,5 +1,5 @@
 import { importCredentials } from './oauth.js';
-import { sameIdentity } from './identity.js';
+import { sameIdentity, distinctAccounts } from './identity.js';
 import { safeLine } from './safe-text.js';
 import { removedAccountIds, addedAccountIds, configIndexFor } from './account-pairing.js';
 import { ensureAccountIds } from './account-id.js';
@@ -55,12 +55,26 @@ export async function syncAccountsFromDisk(diskConfig, memConfig, accountManager
   // (cleared once the save lands), so a row naming one is the removal itself,
   // not a new account (#422).
   const removed = removedAccountIds(memConfig);
+  // Id first, over every row, before identity pairs anything. Two entries that
+  // share a name (two API keys, say) are the same identity; pairing by identity
+  // in file order let a removed first key hand its running account to the
+  // second key, which then kept the first key's id and the second key's secret.
+  // A running account or config entry that carries the row's id is that row's only when the two can be the same account.
+  const idManager = new Map();
+  const idConfig = new Map();
+  for (const diskAcct of diskConfig.accounts) {
+    if (!diskAcct?.id || removed.has(diskAcct.id)) continue;
+    const mgrIdx = accountManager.accounts.findIndex((acct, i) => !claimed.has(i) && acct?.id === diskAcct.id && acct?.type === diskAcct.type && !distinctAccounts(acct, diskAcct));
+    if (mgrIdx >= 0) { claimed.add(mgrIdx); idManager.set(diskAcct, mgrIdx); }
+    const cfgIdx = memConfig.accounts.findIndex(/** @param {Record<string, any>} row @param {number} i */ (row, i) => !cfgClaimed.has(i) && row?.id === diskAcct.id && row?.type === diskAcct.type && !distinctAccounts(row, diskAcct));
+    if (cfgIdx >= 0) { cfgClaimed.add(cfgIdx); idConfig.set(diskAcct, memConfig.accounts[cfgIdx]); }
+  }
   for (const diskAcct of diskConfig.accounts) {
     if (diskAcct?.id && removed.has(diskAcct.id)) continue;
-    const mgrIdx = claim(diskAcct);
+    const mgrIdx = idManager.has(diskAcct) ? /** @type {number} */ (idManager.get(diskAcct)) : claim(diskAcct);
     // Claimed once per disk entry and reused below. Calling claimConfig twice
     // for one entry would consume two different config rows.
-    const cfgAcct = claimConfig(diskAcct);
+    const cfgAcct = idConfig.has(diskAcct) ? idConfig.get(diskAcct) : claimConfig(diskAcct);
 
     if (mgrIdx < 0) {
       // No manager account — which is NOT the same as "not yet known".
@@ -180,6 +194,7 @@ export async function syncAccountsFromDisk(diskConfig, memConfig, accountManager
     // the running account too. Delete-on-absence keeps the saved JSON clean,
     // the same shape a hand edit produces.
     if (cfgAcct) {
+      if (diskAcct.name) cfgAcct.name = diskAcct.name;
       if (diskAcct.owner) cfgAcct.owner = { ...diskAcct.owner }; else delete cfgAcct.owner;
       if (diskAcct.disabledBy) cfgAcct.disabledBy = diskAcct.disabledBy; else delete cfgAcct.disabledBy;
       if (diskAcct.upstream) cfgAcct.upstream = diskAcct.upstream; else delete cfgAcct.upstream;
