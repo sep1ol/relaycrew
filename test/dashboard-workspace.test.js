@@ -1063,3 +1063,13 @@ test('quota Refresh waits out a pre-probe pool read and fetches the pool again',
   assert.match(page.$('adminPool').textContent, /20% used/);
   assert.equal(page.$('accountsRefresh').disabled, false);
 });
+
+test('without team mode the accounts list is not served and no card offers Remove', async () => {
+  const fleet = boot({ locale: null, live: true, hash: '#accounts' });
+  await fleet.answer(200, { ...fleet.status, accounts: [{ id: 'operator', name: 'Operator account', provider: 'anthropic', type: 'oauth' }] });
+  await fleet.answer(404, { ok: false, error: 'Not found.' });
+  await fleet.answer(200, emptyPool);
+  const cards = fleet.$('accounts').querySelectorAll('div.card');
+  assert.equal(cards.length, 1);
+  assert.equal(cards[0].querySelectorAll('button').some(button => button.textContent === 'Remove'), false);
+});

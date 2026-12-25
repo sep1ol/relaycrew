@@ -867,7 +867,7 @@ function bootWorkspace(document, window, fetch, localStorage, helpers, i18n) {
   /** Called by the fleet card renderer as its last action: the administrator's Remove for a row whose owner controls are not drawn.
    * @param {WorkspaceAccount} account @returns {any} */
   function removeControl(account) {
-    if (!admin() || !state.accountRows) return null;
+    if (!admin() || !accountApiAvailable || !state.accountRows) return null;
     var row = accountRowFor(account);
     if (row?.owner) return null;
     var target = row || account;
