@@ -450,8 +450,9 @@ async function serverCommand() {
   const credentialSync = new CredentialSync({ accountManager, addAccount: admitAccount, evictAccount });
   activeCredentialSync = credentialSync;
   accountManager.setRefreshCoordinator((account, refresh, info) => credentialSync.coordinateRefresh(account, refresh, info));
-  // Not awaited: the removal is done; the tombstone follows.
-  accountManager.onAccountRemoved((account) => { credentialSync.onAccountRemoved(account).catch(() => {}); });
+  // Not awaited: the removal is done; the tombstone follows, and a pass started
+  // after it (the reload's) waits for it to land.
+  accountManager.onAccountRemoved((account) => { credentialSync.removed(account); });
   // An account in error looks in the store for a token another install holds.
   accountManager.onAccountError((account) => { credentialSync.onAccountError(account).catch(() => {}); });
 
@@ -556,7 +557,7 @@ async function serverCommand() {
     // `relaycrew callback login` notifies through a reload, so this is where a
     // fresh sign-in brings the store's accounts in; the pass is also what makes
     // an import or login on this install reach the other ones.
-    credentialSync.sync('reload').catch(() => {});
+    credentialSync.syncAfterRemovals('reload').catch(() => {});
     // Pick up client-key edits (proxy.clientKeys is read live by both auth
     // gates through the shared config object, so refreshing it here is all a
     // key add/rotate/revoke needs — no restart).
