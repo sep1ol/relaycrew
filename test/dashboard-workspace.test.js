@@ -1095,3 +1095,12 @@ test('a member sees Remove greyed out on an account an administrator disabled, w
   assert.equal(admin.window.RelayWorkspace.accountControls({ id: 'by-admin', name: 'Personal subscription', provider: 'anthropic' }, card), true);
   assert.equal(card.querySelectorAll('button').find(button => button.textContent === 'Remove').disabled, false);
 });
+
+test('a member keeps Disable and Remove enabled on a row whose administrator mark is left over while the row is not disabled', async () => {
+  const member = memberPage();
+  await member.answer(200, { accounts: [ownAccount({ id: 'leftover', disabled: false, disabledBy: 'admin' })] });
+  await member.answer(200, emptyPool);
+  const buttons = member.$('myAccountsContent').querySelectorAll('button');
+  assert.equal(buttons.find(button => button.textContent === 'Disable').disabled, false);
+  assert.equal(buttons.find(button => button.textContent === 'Remove').disabled, false);
+});

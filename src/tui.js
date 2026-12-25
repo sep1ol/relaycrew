@@ -9,6 +9,7 @@ import {
   oauthIdentityFields,
 } from './identity.js';
 import { configIndexFor, managerAccountFor, markAccountRemoved, markAccountAdded } from './account-pairing.js';
+import { setDisabledByAdmin } from './owned-accounts.js';
 import { PROVIDERS, providerOf, isSubscriptionAccount, upstreamFor } from './provider.js';
 import { mintAccountId } from './account-id.js';
 import { formatPercent, heldResetCredits, showSessionRow, showWeeklyRow } from './status-renderer.js';
@@ -2340,14 +2341,19 @@ export class TUI {
     const next = !acct.disabled;
     const cfgIdx = configIndexFor(this.config.accounts, this.am.accounts, idx);
     this.am.setDisabled(idx, next); // re-enabling also clears a stuck error state
-    // Write an explicit boolean (not delete): saveConfig merges over the on-disk
-    // entry, so a `delete` would leave a stale `disabled: true` from disk intact.
+    setDisabledByAdmin(acct, next);
     // Onto this account's own entry: a manager index is not a config index, so
     // the flag used to land on a neighbour and the next save persisted it there,
     // leaving one account disabled on disk while the operator watched another go
-    // grey on screen.
-    if (cfgIdx >= 0) this.config.accounts[cfgIdx].disabled = next;
-    await this.saveConfig(this.config);
+    // grey on screen. The file row takes the same change in the same save.
+    if (cfgIdx >= 0) {
+      setDisabledByAdmin(this.config.accounts[cfgIdx], next);
+      this.config.accounts[cfgIdx].disabled = next;
+    }
+    await this.saveConfig(this.config, (/** @type {Record<string, any>} */ diskConfig) => {
+      const row = (diskConfig.accounts ?? []).find((/** @type {Record<string, any>} */ account) => account?.id === acct.id);
+      if (row) setDisabledByAdmin(row, next);
+    });
     this._addLog(`${next ? 'Disabled' : 'Enabled'} account "${acct.name}"`);
   }
 

@@ -630,8 +630,8 @@ function bootWorkspace(document, window, fetch, localStorage, helpers, i18n) {
     var actions = node('div', 'button-row');
     var toggle = button(account.disabled ? t('Enable') : t('Disable'), function () { return changeAccount(account, { disabled: !account.disabled }); });
     toggle.setAttribute('aria-label', account.disabled ? t('Enable {account}', { account: account.name }) : t('Disable {account}', { account: account.name }));
-    toggle.disabled = state.accountBusy || (memberMode() && account.disabledBy === 'admin');
-    if (memberMode() && account.disabledBy === 'admin') toggle.title = t('Disabled by an administrator');
+    toggle.disabled = state.accountBusy || (memberMode() && adminDisabled(account));
+    if (memberMode() && adminDisabled(account)) toggle.title = t('Disabled by an administrator');
     actions.appendChild(toggle);
     if (memberMode()) {
       var share = button(account.sharing === 'private' ? t('Share with the pool') : t('Make private'), function () { return changeAccount(account, { sharing: account.sharing === 'private' ? 'pool' : 'private' }); });
@@ -648,10 +648,12 @@ function bootWorkspace(document, window, fetch, localStorage, helpers, i18n) {
       state.removing = account; renderAccountRemoval(); message('accountRemoveError', function () { return ''; }); $('accountRemoveDialog').showModal();
     }, cls);
     remove.setAttribute('aria-label', t('Remove {account}', { account: account.name }));
-    remove.disabled = state.accountBusy || (memberMode() && account.disabledBy === 'admin');
-    if (memberMode() && account.disabledBy === 'admin') remove.title = t('Disabled by an administrator');
+    remove.disabled = state.accountBusy || (memberMode() && adminDisabled(account));
+    if (memberMode() && adminDisabled(account)) remove.title = t('Disabled by an administrator');
     return remove;
   }
+  /** An account an administrator disabled: the mark counts only while the account is disabled. @param {TeamAccount} account */
+  function adminDisabled(account) { return account.disabled === true && account.disabledBy === 'admin'; }
   /** @param {string} provider */
   function providerName(provider) { return provider === 'anthropic' || provider === 'claude' ? 'Claude' : provider === 'codex' ? 'ChatGPT/Codex' : provider === 'grok' ? 'Grok' : provider; }
   /** True when the account is the only working shared one of its provider: operator accounts and members' pool-shared accounts, as the pool lists them. @param {TeamAccount} account */
@@ -674,7 +676,7 @@ function bootWorkspace(document, window, fetch, localStorage, helpers, i18n) {
       var row = node('tr');
       var values = [account.name, providerName(account.provider)];
       if (owner) values.push(account.owner || '');
-      values.push(sharingLabel(account), account.disabledBy === 'admin' ? t('Disabled by an administrator') : account.disabled ? t('Disabled') : t('Enabled'));
+      values.push(sharingLabel(account), adminDisabled(account) ? t('Disabled by an administrator') : account.disabled ? t('Disabled') : t('Enabled'));
       values.forEach(function (value) { row.appendChild(node('td', '', value)); });
       var controls = node('td'); controls.appendChild(accountActions(account)); row.appendChild(controls); body.appendChild(row);
     }); table.appendChild(body); return table;
