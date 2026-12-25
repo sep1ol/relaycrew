@@ -440,20 +440,20 @@ test('administrator sees Remove on every account row and the removal dialog name
 
   cards[1].querySelectorAll('button').find(button => button.textContent === 'Remove').fire('click');
   assert.equal(admin.$('accountRemoveDialog').open, true);
-  assert.equal(admin.$('accountRemoveTitle').textContent, 'Remove Shared account from Claude?');
+  assert.equal(admin.$('accountRemoveTitle').textContent, 'Remove Shared account (Claude)?');
   assert.equal(admin.$('accountRemoveLast').textContent, 'This is the last working Claude account in the pool.');
   assert.equal(admin.$('accountRemoveLast').hidden, false);
   assert.equal(admin.$('accountRemoveConfirm').disabled, false);
   admin.$('accountRemoveDialog').querySelectorAll('button').find(button => button.textContent === 'Cancel').fire('click');
 
   cards[0].querySelectorAll('button').find(button => button.textContent === 'Remove').fire('click');
-  assert.equal(admin.$('accountRemoveTitle').textContent, 'Remove Operator account from Claude?');
+  assert.equal(admin.$('accountRemoveTitle').textContent, 'Remove Operator account (Claude)?');
   assert.equal(admin.$('accountRemoveLast').hidden, true);
   assert.equal(admin.$('accountRemoveConfirm').disabled, false);
   admin.$('accountRemoveDialog').querySelectorAll('button').find(button => button.textContent === 'Cancel').fire('click');
 
   cards[3].querySelectorAll('button').find(button => button.textContent === 'Remove').fire('click');
-  assert.equal(admin.$('accountRemoveTitle').textContent, 'Remove Private account from Claude?');
+  assert.equal(admin.$('accountRemoveTitle').textContent, 'Remove Private account (Claude)?');
   assert.equal(admin.$('accountRemoveLast').hidden, true, 'a private member account is not in the pool');
 });
 
@@ -465,6 +465,76 @@ test('member sees no Remove control in the fleet view, only on accounts it owns'
   assert.equal(member.window.RelayWorkspace.accountControls({ id: 'operator', name: 'Operator account', provider: 'anthropic' }, card), false);
   assert.deepEqual(card.querySelectorAll('button').map(button => button.textContent), []);
   assert.equal(member.$('myAccountsContent').querySelectorAll('button').filter(button => button.textContent === 'Remove').length, 1);
+});
+
+test('administrator Remove on an unowned row sits last among the card actions in every state and keeps its focus key', async () => {
+  const admin = boot({ locale: null, live: true, hash: '#accounts' });
+  const rows = [
+    { id: 'operator', name: 'Operator account', provider: 'anthropic', owner: null, sharing: 'operator', disabled: false },
+    { id: 'login', name: 'Login account', provider: 'codex', owner: null, sharing: 'operator', disabled: false },
+    { id: 'cooling', name: 'Cooling account', provider: 'codex', owner: null, sharing: 'operator', disabled: false },
+    { id: 'off', name: 'Disabled account', provider: 'anthropic', owner: null, sharing: 'operator', disabled: true },
+    { id: 'member', name: 'Member account', provider: 'anthropic', owner: 'marina', sharing: 'pool', disabled: false },
+  ];
+  const status = [
+    { id: 'operator', name: 'Operator account', provider: 'anthropic', type: 'oauth' },
+    { id: 'login', name: 'Login account', provider: 'codex', type: 'oauth', status: 'error', unavailable: 'error' },
+    { id: 'cooling', name: 'Cooling account', provider: 'codex', type: 'oauth', status: 'throttled', unavailable: 'throttled' },
+    { id: 'off', name: 'Disabled account', provider: 'anthropic', type: 'oauth', disabled: true },
+    { id: 'member', name: 'Member account', provider: 'anthropic', type: 'oauth' },
+  ];
+  await admin.answer(200, { ...admin.status, accounts: status });
+  await admin.answer(200, { accounts: rows }); await admin.answer(200, emptyPool);
+  const cards = admin.$('accounts').querySelectorAll('div.card');
+  assert.equal(cards.length, 5);
+  for (const card of cards.slice(0, 4)) {
+    const buttons = card.querySelectorAll('button');
+    const remove = buttons[buttons.length - 1];
+    assert.equal(remove.textContent, 'Remove', card.querySelector('.name')?.textContent);
+    assert.equal(remove.className, 'act');
+  }
+  assert.deepEqual(JSON.parse(cards[0].querySelectorAll('button').at(-1).getAttribute('data-workspace-focus')), ['account', 'operator', 'remove']);
+  assert.equal(cards[3].querySelectorAll('button').some(button => button.textContent === 'prioritize'), false, 'a disabled row has no prioritize control');
+  assert.ok(cards[4].querySelectorAll('button').some(button => button.textContent === 'Remove'), 'the owned row keeps its own Remove');
+
+  cards[2].querySelectorAll('button').at(-1).fire('click');
+  assert.equal(admin.$('accountRemoveTitle').textContent, 'Remove Cooling account (ChatGPT/Codex)?');
+  const confirm = admin.$('accountRemoveConfirm').fire('click'); await admin.flush();
+  assert.equal(admin.requests[0].url, '/relaycrew/accounts/remove'); assert.deepEqual(JSON.parse(admin.requests[0].init.body), { id: 'cooling' });
+  await admin.answer(200, { ok: true, applied: true }); await admin.answer(200, { accounts: rows.filter(row => row.id !== 'cooling') }); await admin.answer(200, emptyPool); await confirm;
+});
+
+test('administrator Remove names each row by id, so rows sharing a name stay removable, and a row without an id is removable only by a unique name', async () => {
+  const admin = boot({ locale: null, live: true, hash: '#accounts' });
+  const rows = [
+    { id: 'first', name: 'Shared name', provider: 'codex', owner: null, sharing: 'operator', disabled: false },
+    { id: 'second', name: 'Shared name', provider: 'codex', owner: null, sharing: 'operator', disabled: false },
+    { id: 'solo', name: 'Solo', provider: 'anthropic', owner: null, sharing: 'operator', disabled: false },
+  ];
+  const status = [
+    { id: 'first', name: 'Shared name', provider: 'codex', type: 'oauth' },
+    { id: 'second', name: 'Shared name', provider: 'codex', type: 'oauth' },
+    { name: 'Solo', provider: 'anthropic', type: 'oauth' },
+    { name: 'Shared name', provider: 'codex', type: 'oauth' },
+  ];
+  await admin.answer(200, { ...admin.status, accounts: status });
+  await admin.answer(200, { accounts: rows }); await admin.answer(200, emptyPool);
+  const cards = admin.$('accounts').querySelectorAll('div.card');
+  assert.equal(cards.length, 4);
+  assert.ok(cards[0].querySelectorAll('button').some(button => button.textContent === 'Remove'));
+  assert.ok(cards[1].querySelectorAll('button').some(button => button.textContent === 'Remove'));
+  assert.ok(cards[2].querySelectorAll('button').some(button => button.textContent === 'Remove'), 'a row without an id is removable when its name is unique');
+  assert.equal(cards[3].querySelectorAll('button').some(button => button.textContent === 'Remove'), false, 'no id and a shared name: the page cannot tell which row to remove');
+
+  cards[1].querySelectorAll('button').find(button => button.textContent === 'Remove').fire('click');
+  assert.equal(admin.$('accountRemoveTitle').textContent, 'Remove Shared name (ChatGPT/Codex)?');
+  admin.$('accountRemoveConfirm').fire('click'); await admin.flush();
+  assert.deepEqual(JSON.parse(admin.requests[0].init.body), { id: 'second' });
+  await admin.answer(200, { ok: true, applied: true }); await admin.answer(200, { accounts: rows.slice(0, 1).concat(rows.slice(2)) }); await admin.answer(200, emptyPool);
+
+  cards[2].querySelectorAll('button').find(button => button.textContent === 'Remove').fire('click');
+  admin.$('accountRemoveConfirm').fire('click'); await admin.flush();
+  assert.deepEqual(JSON.parse(admin.requests[0].init.body), { id: 'solo' });
 });
 
 test('browser team conflict refreshes revision without losing the edit draft', async () => {

@@ -1094,6 +1094,9 @@ ${SHARED_HELPERS}
       ctlLast.addEventListener('click', function () { doControlAccount(a.name, cardNoteKey(a), { place: 'last' }, ctlLast); });
       head.appendChild(identify(ctlLast, 'last'));
     }
+    // Last in the header, after this card's own actions, so Remove sits with them on the right.
+    var removable = window.RelayWorkspace && window.RelayWorkspace.removeControl ? window.RelayWorkspace.removeControl(a) : null;
+    if (removable) head.appendChild(removable);
     card.appendChild(head);
     if (a.unavailable) card.appendChild(el('div', 'blocked', t('blocked: {reason}', { reason: unavailableText(a.unavailable, i18n) })));
     var q = a.quota || {};
