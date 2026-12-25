@@ -1,5 +1,5 @@
 import { importCredentials } from './oauth.js';
-import { sameIdentity } from './identity.js';
+import { sameIdentity, distinctAccounts } from './identity.js';
 import { safeLine } from './safe-text.js';
 import { removedAccountIds, addedAccountIds, configIndexFor } from './account-pairing.js';
 import { ensureAccountIds } from './account-id.js';
@@ -59,14 +59,14 @@ export async function syncAccountsFromDisk(diskConfig, memConfig, accountManager
   // share a name (two API keys, say) are the same identity; pairing by identity
   // in file order let a removed first key hand its running account to the
   // second key, which then kept the first key's id and the second key's secret.
-  // A running account or config entry that carries the row's id is that row's.
+  // A running account or config entry that carries the row's id is that row's only when the two can be the same account.
   const idManager = new Map();
   const idConfig = new Map();
   for (const diskAcct of diskConfig.accounts) {
     if (!diskAcct?.id || removed.has(diskAcct.id)) continue;
-    const mgrIdx = accountManager.accounts.findIndex((acct, i) => !claimed.has(i) && acct?.id === diskAcct.id);
+    const mgrIdx = accountManager.accounts.findIndex((acct, i) => !claimed.has(i) && acct?.id === diskAcct.id && acct?.type === diskAcct.type && !distinctAccounts(acct, diskAcct));
     if (mgrIdx >= 0) { claimed.add(mgrIdx); idManager.set(diskAcct, mgrIdx); }
-    const cfgIdx = memConfig.accounts.findIndex(/** @param {Record<string, any>} row @param {number} i */ (row, i) => !cfgClaimed.has(i) && row?.id === diskAcct.id);
+    const cfgIdx = memConfig.accounts.findIndex(/** @param {Record<string, any>} row @param {number} i */ (row, i) => !cfgClaimed.has(i) && row?.id === diskAcct.id && row?.type === diskAcct.type && !distinctAccounts(row, diskAcct));
     if (cfgIdx >= 0) { cfgClaimed.add(cfgIdx); idConfig.set(diskAcct, memConfig.accounts[cfgIdx]); }
   }
   for (const diskAcct of diskConfig.accounts) {

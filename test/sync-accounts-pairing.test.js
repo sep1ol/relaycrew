@@ -2,6 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { AccountManager } from '../src/account-manager.js';
 import { syncAccountsFromDisk } from '../src/sync-accounts.js';
+import { providerOf } from '../src/provider.js';
 
 // syncAccountsFromDisk pairs disk entries to running accounts with a greedy 1:1
 // claimer, because identity alone is ambiguous: sameIdentity compares orgKey
@@ -111,3 +112,43 @@ for (const [label, kept] of [['the first key is removed', 1], ['the second key i
     assert.deepEqual(mem.accounts.map(a => a.id), [remaining[0].id]);
   });
 }
+
+test('a Claude API key row edited to a Codex key under the same id is not paired with the running Claude account', async () => {
+  const claudeKey = { id: 'row-claude-key', name: 'key-row', type: 'apikey', apiKey: 'sk-claude-key' };
+  const am = new AccountManager([{ ...claudeKey }], 0.98);
+  const mem = { accounts: [{ ...claudeKey }] };
+  const edited = { id: 'row-claude-key', name: 'key-row', type: 'apikey', provider: 'codex', apiKey: 'sk-codex-key' };
+  await syncAccountsFromDisk({ accounts: [edited] }, mem, am);
+  for (const acct of am.accounts) {
+    if (acct.credential === 'sk-codex-key') assert.equal(providerOf(acct), 'codex');
+  }
+  assert.deepEqual(am.accounts.map(acct => [providerOf(acct), acct.credential]), [['codex', 'sk-codex-key']]);
+  assert.deepEqual(mem.accounts.map(acct => [acct.provider, acct.apiKey]), [['codex', 'sk-codex-key']]);
+});
+
+// Two Claude sign-ins, each with its own account UUID and token.
+function claudeLogin(uuid, expiresAt) {
+  return { id: 'row-login', name: 'login@example.com', type: 'oauth', accountUuid: uuid, orgUuid: `org-${uuid}`, accessToken: `at-${uuid}`, refreshToken: `rt-${uuid}`, expiresAt };
+}
+
+test('a Claude sign-in row edited to another account under the same id does not keep the old account running with its token', async () => {
+  const before = claudeLogin('uuid-a', 2_000_000_000_000);
+  const am = new AccountManager([{ ...before }], 0.98);
+  const mem = { accounts: [{ ...before }] };
+  await syncAccountsFromDisk({ accounts: [claudeLogin('uuid-b', 1_900_000_000_000)] }, mem, am);
+  assert.equal(am.accounts.some(acct => acct.refreshToken === 'rt-uuid-a'), false, 'the old login no longer runs');
+  assert.deepEqual(am.accounts.map(acct => [acct.accountUuid, acct.refreshToken]), [['uuid-b', 'rt-uuid-b']]);
+});
+
+test('a row copied above the original with the same id and edited into another login does not pair the two logins', async () => {
+  const original = claudeLogin('uuid-a', 2_000_000_000_000);
+  const am = new AccountManager([{ ...original }], 0.98);
+  const mem = { accounts: [{ ...original }] };
+  const copy = claudeLogin('uuid-b', 2_000_000_000_000);
+  await syncAccountsFromDisk({ accounts: [copy, { ...original }] }, mem, am);
+  for (const acct of am.accounts) {
+    if (acct.refreshToken === 'rt-uuid-a') assert.equal(acct.accountUuid, 'uuid-a');
+    if (acct.refreshToken === 'rt-uuid-b') assert.equal(acct.accountUuid, 'uuid-b');
+  }
+  assert.deepEqual(am.accounts.map(acct => acct.accountUuid).sort(), ['uuid-a', 'uuid-b']);
+});
