@@ -89,3 +89,25 @@ test('pairing survives a memConfig entry the manager never received', async () =
   assert.equal(mem[1].upstream, 'https://api.example.test/anthropic', 'the live account keeps its own binding');
   assert.equal(mem[0].upstream, undefined, 'the dropped entry must not absorb it');
 });
+
+// Two API keys of one name, each with its own id. Removing one must leave the
+// running account the id and the key of the row the file still holds, whichever
+// of the two goes.
+function sameNameKeys() {
+  return [
+    { id: 'key-first', name: 'api-1', type: 'apikey', apiKey: 'sk-first-key' },
+    { id: 'key-second', name: 'api-1', type: 'apikey', apiKey: 'sk-second-key' },
+  ];
+}
+
+for (const [label, kept] of [['the first key is removed', 1], ['the second key is removed', 0]]) {
+  test(`reload after ${label} leaves the running account with the id and key of the row left on disk`, async () => {
+    const start = sameNameKeys();
+    const am = new AccountManager(start.map(a => ({ ...a })), 0.98);
+    const mem = { accounts: start.map(a => ({ ...a })) };
+    const remaining = [start[kept]];
+    await syncAccountsFromDisk({ accounts: remaining.map(a => ({ ...a })) }, mem, am);
+    assert.deepEqual(am.accounts.map(a => [a.id, a.credential]), [[remaining[0].id, remaining[0].apiKey]]);
+    assert.deepEqual(mem.accounts.map(a => a.id), [remaining[0].id]);
+  });
+}
