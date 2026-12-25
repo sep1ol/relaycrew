@@ -653,9 +653,13 @@ function bootWorkspace(document, window, fetch, localStorage, helpers, i18n) {
   }
   /** @param {string} provider */
   function providerName(provider) { return provider === 'anthropic' || provider === 'claude' ? 'Claude' : provider === 'codex' ? 'ChatGPT/Codex' : provider === 'grok' ? 'Grok' : provider; }
-  /** True when the account is the only working one of its provider in the fleet. @param {TeamAccount} account */
+  /** True when the account is the only working shared one of its provider: operator accounts and members' pool-shared accounts, as the pool lists them. @param {TeamAccount} account */
   function lastWorkingOf(account) {
-    var working = ((state.status && state.status.accounts) || []).filter(function (entry) { return entry.provider === account.provider && !entry.disabled && !entry.unavailable && entry.status !== 'error'; });
+    var fleet = (state.status && state.status.accounts) || [];
+    var working = (state.accountRows || []).filter(function (row) {
+      var entry = fleet.find(function (item) { return item.id === row.id; });
+      return row.provider === account.provider && (!row.owner || row.sharing === 'pool') && !row.disabled && entry && !entry.disabled && !entry.unavailable && entry.status !== 'error';
+    });
     return working.length === 1 && working[0].id === account.id;
   }
   /** @param {TeamAccount[]} accounts @param {boolean} owner */

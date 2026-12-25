@@ -428,14 +428,15 @@ test('administrator sees Remove on every account row and the removal dialog name
     { id: 'operator', name: 'Operator account', provider: 'anthropic', owner: null, sharing: 'operator', disabled: false },
     { id: 'shared', name: 'Shared account', provider: 'anthropic', owner: 'marina', sharing: 'pool', disabled: false },
     { id: 'codex', name: 'Codex account', provider: 'codex', owner: null, sharing: 'operator', disabled: false },
+    { id: 'private', name: 'Private account', provider: 'anthropic', owner: 'marina', sharing: 'private', disabled: false },
   ];
   const status = rows.map(({ id, name, provider, disabled }) => ({ id, name, provider, type: 'oauth', disabled }));
   status[0].disabled = true;
   await admin.answer(200, { ...admin.status, accounts: status });
   await admin.answer(200, { accounts: rows }); await admin.answer(200, emptyPool);
   const cards = admin.$('accounts').querySelectorAll('div.card');
-  assert.equal(cards.length, 3);
-  assert.deepEqual(cards.map(card => card.querySelectorAll('button').some(button => button.textContent === 'Remove')), [true, true, true]);
+  assert.equal(cards.length, 4);
+  assert.deepEqual(cards.map(card => card.querySelectorAll('button').some(button => button.textContent === 'Remove')), [true, true, true, true]);
 
   cards[1].querySelectorAll('button').find(button => button.textContent === 'Remove').fire('click');
   assert.equal(admin.$('accountRemoveDialog').open, true);
@@ -449,6 +450,11 @@ test('administrator sees Remove on every account row and the removal dialog name
   assert.equal(admin.$('accountRemoveTitle').textContent, 'Remove Operator account from Claude?');
   assert.equal(admin.$('accountRemoveLast').hidden, true);
   assert.equal(admin.$('accountRemoveConfirm').disabled, false);
+  admin.$('accountRemoveDialog').querySelectorAll('button').find(button => button.textContent === 'Cancel').fire('click');
+
+  cards[3].querySelectorAll('button').find(button => button.textContent === 'Remove').fire('click');
+  assert.equal(admin.$('accountRemoveTitle').textContent, 'Remove Private account from Claude?');
+  assert.equal(admin.$('accountRemoveLast').hidden, true, 'a private member account is not in the pool');
 });
 
 test('member sees no Remove control in the fleet view, only on accounts it owns', async () => {
