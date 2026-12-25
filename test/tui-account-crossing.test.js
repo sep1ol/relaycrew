@@ -163,3 +163,45 @@ test('an account added from the TUI pairs with the entry that created it', async
   assert.equal(config.accounts.length, 4);
   assert.equal(am.accounts.length, 3);
 });
+
+test('the terminal interface writes the administrator mark onto the file row of an owned account, and clears it on enable', async () => {
+  const configAccounts = [{ id: 'id-owned', name: 'owned@example.com', type: 'apikey', apiKey: 'k8', owner: { name: 'bob', sharing: 'pool' } }];
+  ensureAccountIds(configAccounts);
+  const am = new AccountManager(await resolveAccounts({ accounts: configAccounts }), 0.98);
+  const config = { proxy: { port: 1 }, accounts: configAccounts, routes: [] };
+  const diskConfig = { accounts: configAccounts.map(a => ({ ...a })) };
+  const tui = new TUI({
+    accountManager: am, config, sx: null,
+    saveConfig: async (_config, onDisk) => { onDisk?.(diskConfig); },
+    syncAccounts: async () => 0,
+    onQuit: () => {},
+  });
+  tui.render = () => {};
+  await tui._doToggleDisabled(0);
+  assert.equal(am.accounts[0].disabledBy, 'admin');
+  assert.equal(config.accounts[0].disabledBy, 'admin');
+  assert.deepEqual([diskConfig.accounts[0].disabled, diskConfig.accounts[0].disabledBy], [true, 'admin']);
+  await tui._doToggleDisabled(0);
+  assert.equal(am.accounts[0].disabledBy, undefined);
+  assert.equal(config.accounts[0].disabledBy, undefined);
+  assert.deepEqual([diskConfig.accounts[0].disabled, 'disabledBy' in diskConfig.accounts[0]], [undefined, false]);
+});
+
+test('the terminal interface clears a mark an administrator left on the file row when it enables the account', async () => {
+  const configAccounts = [{ id: 'id-owned', name: 'owned@example.com', type: 'apikey', apiKey: 'k8', owner: { name: 'bob', sharing: 'pool' }, disabled: true, disabledBy: 'admin' }];
+  ensureAccountIds(configAccounts);
+  const am = new AccountManager(await resolveAccounts({ accounts: configAccounts }), 0.98);
+  const config = { proxy: { port: 1 }, accounts: configAccounts, routes: [] };
+  const diskConfig = { accounts: configAccounts.map(a => ({ ...a })) };
+  const tui = new TUI({
+    accountManager: am, config, sx: null,
+    saveConfig: async (_config, onDisk) => { onDisk?.(diskConfig); },
+    syncAccounts: async () => 0,
+    onQuit: () => {},
+  });
+  tui.render = () => {};
+  await tui._doToggleDisabled(0);
+  assert.equal(am.accounts[0].disabledBy, undefined);
+  assert.equal(config.accounts[0].disabledBy, undefined);
+  assert.equal('disabledBy' in diskConfig.accounts[0], false);
+});

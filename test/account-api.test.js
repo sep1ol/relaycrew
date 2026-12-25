@@ -7,7 +7,8 @@ import { AccountManager } from '../src/account-manager.js';
 import { createProxyServer } from '../src/server.js';
 import { MemberLogins } from '../src/member-logins.js';
 import { codeRace } from '../src/login-flow.js';
-import { loadConfig, saveConfig } from '../src/config.js';
+import { loadConfig, saveConfig, atomicConfigUpdate } from '../src/config.js';
+import { setAccountDisabled } from '../src/config-ops.js';
 import { syncAccountsFromDisk } from '../src/sync-accounts.js';
 
 async function fixture(t, teamMode = true) {
@@ -41,6 +42,11 @@ async function fixture(t, teamMode = true) {
     const disk = await loadConfig();
     await syncAccountsFromDisk(disk, config, manager);
     config.proxy = disk.proxy;
+  },
+  setAccountDisabled: async (account, disabled, spec) => {
+    let result;
+    await atomicConfigUpdate(disk => { result = setAccountDisabled(disk, account, disabled, spec); });
+    return result;
   } }, null, null, null, { logins });
   t.after(async () => {
     for (const pending of logins.pending.values()) logins.drop(pending);
@@ -223,4 +229,50 @@ test('a new sign-in to an account an administrator disabled keeps it disabled an
   const refused = await f.request('/relaycrew/accounts/remove', 'alice-key', { id: alice });
   assert.equal(refused.status, 403);
   assert.deepEqual([(await loadConfig()).accounts.length, f.manager.accounts.length], [1, 1]);
+});
+
+test('an administrator disable and enable leave the owned row with the right mark on disk and in the running gateway, through either the page or the control route', async t => {
+  const f = await fixture(t);
+  const alice = await addMemberAccount(f, 'alice-key', 'alice', 'pool');
+  const onDisk = async () => { const row = (await loadConfig()).accounts.find(account => account.id === alice); return [row.disabled, row.disabledBy]; };
+  const running = () => f.manager.accounts.find(account => account.id === alice)?.disabledBy;
+  assert.equal((await f.request('/relaycrew/accounts/update', 'admin-secret', { id: alice, disabled: true })).status, 200);
+  assert.deepEqual([await onDisk(), running()], [[true, 'admin'], 'admin']);
+  assert.equal((await f.request('/relaycrew/disable', 'admin-secret', { account: 'alice@example.com', disabled: false })).status, 200);
+  assert.deepEqual([await onDisk(), running()], [[undefined, undefined], undefined]);
+  assert.equal((await f.request('/relaycrew/accounts/remove', 'alice-key', { id: alice })).status, 200);
+});
+
+test('an administrator disable through the control route cannot be enabled or removed by the member, and the mark survives a reload', async t => {
+  const f = await fixture(t);
+  const alice = await addMemberAccount(f, 'alice-key', 'alice', 'pool');
+  assert.equal((await f.request('/relaycrew/disable', 'admin-secret', { account: 'alice@example.com', disabled: true })).status, 200);
+  assert.equal((await f.request('/relaycrew/accounts/update', 'alice-key', { id: alice, disabled: false })).status, 403);
+  assert.equal((await f.request('/relaycrew/accounts/remove', 'alice-key', { id: alice })).status, 403);
+  assert.equal((await f.request('/relaycrew/reload', 'admin-secret', {})).status, 200);
+  const row = (await loadConfig()).accounts.find(account => account.id === alice);
+  assert.deepEqual([row.disabled, row.disabledBy], [true, 'admin']);
+  assert.equal(f.manager.accounts.find(account => account.id === alice)?.disabledBy, 'admin');
+});
+
+test('a member removes a row whose administrator mark is left over while the row is not disabled', async t => {
+  const f = await fixture(t);
+  const alice = await addMemberAccount(f, 'alice-key', 'alice', 'pool');
+  const disk = await loadConfig();
+  disk.accounts.find(account => account.id === alice).disabledBy = 'admin';
+  await writeFile(f.path, JSON.stringify(disk));
+  assert.equal((await f.request('/relaycrew/reload', 'admin-secret', {})).status, 200);
+  assert.equal((await f.request('/relaycrew/accounts/remove', 'alice-key', { id: alice })).status, 200);
+});
+
+test('a member disables, enables and removes an enabled account whose administrator mark was left over, with 200 on each', async t => {
+  const f = await fixture(t);
+  const alice = await addMemberAccount(f, 'alice-key', 'alice', 'pool');
+  const disk = await loadConfig();
+  disk.accounts.find(account => account.id === alice).disabledBy = 'admin';
+  await writeFile(f.path, JSON.stringify(disk));
+  assert.equal((await f.request('/relaycrew/reload', 'admin-secret', {})).status, 200);
+  assert.equal((await f.request('/relaycrew/accounts/update', 'alice-key', { id: alice, disabled: true })).status, 200);
+  assert.equal((await f.request('/relaycrew/accounts/update', 'alice-key', { id: alice, disabled: false })).status, 200);
+  assert.equal((await f.request('/relaycrew/accounts/remove', 'alice-key', { id: alice })).status, 200);
 });

@@ -2,6 +2,7 @@ import { DEFAULT_SWITCH_THRESHOLD, distributionMode } from './account-manager.js
 import { matchAccounts } from './identity.js';
 import { THRESHOLD_BUCKET_KEYS, WEEKLY_BUCKET_KEYS } from './model.js';
 import { createRollingWarmupSchedule, resolveWarmupSchedule } from './warmup-schedule.js';
+import { setDisabledByAdmin } from './owned-accounts.js';
 
 /**
  * The rules behind the runtime-tunable settings, as changes to a config object.
@@ -397,8 +398,7 @@ export function setAccountPriority(config, query, spec = {}) {
 export function setAccountDisabled(config, query, disabled, spec = {}) {
   if (typeof disabled !== 'boolean') throw new ConfigOpError('disabled must be true or false');
   const account = resolveConfiguredAccount(config, query, spec.orgFilter);
-  if (disabled) account.disabled = true;
-  else delete account.disabled;
+  setDisabledByAdmin(account, disabled);
   return { name: account.name, disabled: !!account.disabled };
 }
 

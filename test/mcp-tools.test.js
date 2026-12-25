@@ -461,3 +461,33 @@ test('every write is logged with the tool, the caller and what changed', async (
   assert.equal(lines.some(l => l.startsWith('forged')), false, 'a client name cannot start a line of its own');
   assert.ok(lines.some(l => l.includes('ci forged')), lines.join('\n'));
 });
+
+test('set_account_enabled writes the administrator mark onto the file row of an owned account, and clears it on enable', async () => {
+  const diskConfig = { accounts: [{ id: 'id-owned', name: 'owned@example.com', type: 'apikey', apiKey: 'k9', owner: { name: 'bob', sharing: 'pool' } }] };
+  const { tools, am, config } = await fixture({
+    fleet: () => [{ id: 'id-owned', name: 'owned@example.com', type: 'apikey', apiKey: 'k9', owner: { name: 'bob', sharing: 'pool' } }],
+    hooks: { persistAccounts: async onDisk => { onDisk?.(diskConfig); } },
+  });
+  await ok(tools, 'set_account_enabled', { account: 'owned@example.com', enabled: false });
+  assert.equal(am.accounts[0].disabledBy, 'admin');
+  assert.equal(config.accounts[0].disabledBy, 'admin');
+  assert.deepEqual([diskConfig.accounts[0].disabled, diskConfig.accounts[0].disabledBy], [true, 'admin']);
+  await ok(tools, 'set_account_enabled', { account: 'owned@example.com', enabled: true });
+  assert.equal(am.accounts[0].disabledBy, undefined);
+  assert.equal(config.accounts[0].disabledBy, undefined);
+  assert.deepEqual([diskConfig.accounts[0].disabled, 'disabledBy' in diskConfig.accounts[0]], [undefined, false]);
+});
+
+test('set_account_enabled clears a mark an administrator left on the file row when it enables the account', async () => {
+  const diskConfig = { accounts: [{ id: 'id-owned', name: 'owned@example.com', type: 'apikey', apiKey: 'k9', owner: { name: 'bob', sharing: 'pool' }, disabled: true, disabledBy: 'admin' }] };
+  const { tools, am, config } = await fixture({
+    fleet: () => [{ id: 'id-owned', name: 'owned@example.com', type: 'apikey', apiKey: 'k9', owner: { name: 'bob', sharing: 'pool' }, disabled: true, disabledBy: 'admin' }],
+    hooks: { persistAccounts: async onDisk => { onDisk?.(diskConfig); } },
+  });
+  await ok(tools, 'set_account_enabled', { account: 'owned@example.com', enabled: true });
+  assert.equal(am.accounts[0].disabled, false);
+  assert.equal(am.accounts[0].disabledBy, undefined);
+  assert.equal(config.accounts[0].disabledBy, undefined);
+  assert.equal(diskConfig.accounts[0].disabledBy, undefined);
+  assert.equal('disabledBy' in diskConfig.accounts[0], false);
+});

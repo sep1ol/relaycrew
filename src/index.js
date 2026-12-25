@@ -6,6 +6,7 @@ import { createWriteStream, existsSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import net from 'node:net';
 import { loadOrCreateConfig, loadConfig, resolveQuotaProbeSeconds, loadConfigPersistingIds, saveConfig, atomicConfigUpdate, getConfigPath, getCrashLogPath, loadState, saveState } from './config.js';
+import { setDisabledByAdmin } from './owned-accounts.js';
 import { installCrashHandlers } from './crash-log.js';
 import { AccountManager, distributionMode, accountRouting } from './account-manager.js';
 import { validateAdaptiveConfig } from './adaptive-distribution.js';
@@ -706,7 +707,8 @@ async function serverCommand() {
   if (useTUI) {
     tui = new TUI({
       accountManager, config, sx, activityLogPath, sessionTitles, versionLabel, updateAvailable,
-      saveConfig: () => atomicConfigUpdate(async diskConfig => {
+      saveConfig: (/** @type {unknown} */ _config, /** @type {((diskConfig: Record<string, any>) => void)|undefined} */ onDisk) => atomicConfigUpdate(async (/** @type {Record<string, any>} */ diskConfig) => {
+        onDisk?.(diskConfig);
         mergeAccountsOnto(diskConfig);
         // Persist sx.org settings (set/cleared from the TUI settings screen).
         if (config.sx) diskConfig.sx = config.sx; else delete diskConfig.sx;
@@ -829,7 +831,10 @@ async function serverCommand() {
 
   // Expose reload to the proxy's control endpoint (works with or without TUI).
   hooks.reload = reloadAccounts;
-  hooks.persistAccounts = () => atomicConfigUpdate(mergeAccountsOnto);
+  hooks.persistAccounts = (/** @type {((diskConfig: Record<string, any>) => void)|undefined} */ onDisk) => atomicConfigUpdate((/** @type {Record<string, any>} */ diskConfig) => {
+    onDisk?.(diskConfig);
+    mergeAccountsOnto(diskConfig);
+  });
 
   // Account controls for the dashboard's POST /relaycrew/{priority,disable}.
   // Written through atomicConfigUpdate under the config lock, so a concurrent
@@ -2683,6 +2688,7 @@ async function renameCommand() {
 
 // ── enable / disable ────────────────────────────────────────
 
+/** @param {boolean} disabled */
 async function setDisabledCommand(disabled) {
   const config = await loadOrCreateConfig();
   const name = args[1];
@@ -2699,12 +2705,17 @@ async function setDisabledCommand(disabled) {
     process.exit(1);
   }
 
-  if (disabled) {
-    account.disabled = true;
-  } else {
-    delete account.disabled;
+  const org = argValue('--org');
+  try {
+    await atomicConfigUpdate((/** @type {Record<string, any>} */ diskConfig) => {
+      const row = resolveAccount(diskConfig.accounts ?? [], name, org);
+      if (!row) throw new Error(`Account "${name}" not found`);
+      setDisabledByAdmin(row, disabled);
+    });
+  } catch (err) {
+    console.error(err instanceof Error ? err.message : err);
+    process.exit(1);
   }
-  await saveConfig(config);
   console.log(`${disabled ? 'Disabled' : 'Enabled'} account "${account.name}"`);
   await notifyRunningServer(config);
 }

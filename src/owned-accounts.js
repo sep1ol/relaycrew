@@ -32,6 +32,25 @@ export function accountView(row) {
   };
 }
 
+/**
+ * An administrator's disable or enable of one account, applied to the row it
+ * names. A disable of an owned account carries the administrator mark; a
+ * disable of an operator account carries none; an enable clears the mark.
+ * @param {Record<string, any>} row
+ * @param {boolean} disabled
+ */
+export function setDisabledByAdmin(row, disabled) {
+  if (disabled) row.disabled = true;
+  else delete row.disabled;
+  if (disabled && row.owner) row.disabledBy = 'admin';
+  else delete row.disabledBy;
+}
+
+/** @param {Record<string, any>} row */
+export function isAdminDisabled(row) {
+  return row.disabled === true && row.disabledBy === 'admin';
+}
+
 /** @param {Record<string, any>} row @param {Record<string, any>} current */
 export function pinAccountPolicy(row, current) {
   const pinned = { ...row };
@@ -58,7 +77,7 @@ export function manageableRow(config, actor, id) {
 export function applyAccountAction(config, actor, action) {
   const row = manageableRow(config, actor, action.id);
   if (action.action === 'remove') {
-    if (actor.kind === 'member' && row.disabledBy === 'admin') throw new AccountActionError('An administrator disabled this account.', 403);
+    if (actor.kind === 'member' && isAdminDisabled(row)) throw new AccountActionError('An administrator disabled this account.', 403);
     const accounts = config.accounts ?? [];
     accounts.splice(accounts.indexOf(row), 1);
     return { removed: row.id };
@@ -66,11 +85,13 @@ export function applyAccountAction(config, actor, action) {
   if (action.sharing !== undefined && !row.owner) throw new AccountActionError('Operator accounts do not have a sharing setting.');
   if (action.sharing !== undefined && actor.kind !== 'member') throw new AccountActionError('Only the owner changes sharing.', 403);
   if (action.disabled !== undefined) {
-    if (!action.disabled && actor.kind === 'member' && row.disabledBy === 'admin') throw new AccountActionError('An administrator disabled this account.', 403);
-    if (action.disabled) {
+    if (!action.disabled && actor.kind === 'member' && isAdminDisabled(row)) throw new AccountActionError('An administrator disabled this account.', 403);
+    if (actor.kind === 'admin') setDisabledByAdmin(row, action.disabled);
+    else if (action.disabled) {
+      if (!isAdminDisabled(row)) delete row.disabledBy;
       row.disabled = true;
-      if (actor.kind === 'admin' && row.owner) row.disabledBy = 'admin';
-    } else {
+    }
+    else {
       delete row.disabled;
       delete row.disabledBy;
     }

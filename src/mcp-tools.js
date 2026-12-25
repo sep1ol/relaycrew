@@ -1,6 +1,7 @@
 import { distributionMode } from './account-manager.js';
 import { configIndexFor, markAccountRemoved } from './account-pairing.js';
 import { atomicConfigUpdate, resolveQuotaProbeSeconds } from './config.js';
+import { setDisabledByAdmin } from './owned-accounts.js';
 import {
   ConfigOpError,
   DISTRIBUTE_MODES,
@@ -199,8 +200,9 @@ function accountIndexFor({ accountManager }, { account, org }) {
  * @param {ToolContext} ctx
  * @param {Record<string, any>} args
  * @param {(index: number, entry: Record<string, any>|null, entryIndex: number) => void} mutate
+ * @param {(diskConfig: Record<string, any>, id: string) => void} [markDisk] the same change on the file row, inside the save
  */
-async function changeAccount(ctx, args, mutate) {
+async function changeAccount(ctx, args, mutate, markDisk) {
   const { accountManager, config, hooks } = ctx;
   if (!hooks.persistAccounts) {
     throw new ToolFailure('this server cannot save account changes; edit the config file and reload_config instead');
@@ -209,9 +211,10 @@ async function changeAccount(ctx, args, mutate) {
   const name = accountManager.accounts[index].name;
   // Resolved before the change: a removal splices the manager's list.
   const entryIndex = configIndexFor(config.accounts, accountManager.accounts, index);
+  const id = accountManager.accounts[index].id;
   mutate(index, entryIndex >= 0 ? config.accounts[entryIndex] : null, entryIndex);
   try {
-    await hooks.persistAccounts();
+    await hooks.persistAccounts(markDisk ? (/** @type {Record<string, any>} */ diskConfig) => markDisk(diskConfig, id) : undefined);
   } catch (err) {
     // The fleet has already changed; a plain "failed" would send the caller
     // away believing nothing happened, and the next restart would prove it wrong.
@@ -289,10 +292,17 @@ const WRITE_TOOLS = [
     required: ['account', 'enabled'],
     write: true,
     run: (args, ctx) => changeAccount(ctx, args, (index, entry) => {
-      ctx.accountManager.setDisabled(index, !args.enabled);
-      // An explicit boolean, never a deleted key: the save merges over the
-      // on-disk entry, and a missing key leaves a stale `disabled: true` standing.
-      if (entry) entry.disabled = !args.enabled;
+      const disabled = !args.enabled;
+      setDisabledByAdmin(ctx.accountManager.accounts[index], disabled);
+      ctx.accountManager.setDisabled(index, disabled);
+      if (entry) {
+        setDisabledByAdmin(entry, disabled);
+        // An explicit boolean: the save merges over the file row, and a deleted key would leave its `disabled: true` standing.
+        entry.disabled = disabled;
+      }
+    }, (diskConfig, id) => {
+      const row = (diskConfig.accounts ?? []).find((/** @type {Record<string, any>} */ account) => account?.id === id);
+      if (row) setDisabledByAdmin(row, !args.enabled);
     }).then(outcome => ({ ...outcome, enabled: args.enabled })),
   },
   {
