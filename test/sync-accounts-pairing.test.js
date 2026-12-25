@@ -2,6 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { AccountManager } from '../src/account-manager.js';
 import { syncAccountsFromDisk } from '../src/sync-accounts.js';
+import { mergeAccountsForSave } from '../src/account-pairing.js';
 import { providerOf } from '../src/provider.js';
 
 // syncAccountsFromDisk pairs disk entries to running accounts with a greedy 1:1
@@ -151,4 +152,15 @@ test('a row copied above the original with the same id and edited into another l
     if (acct.refreshToken === 'rt-uuid-b') assert.equal(acct.accountUuid, 'uuid-b');
   }
   assert.deepEqual(am.accounts.map(acct => acct.accountUuid).sort(), ['uuid-a', 'uuid-b']);
+});
+
+test('a renamed API key keeps its new name in the running config, so the next save does not write the old one back', async () => {
+  const start = { id: 'key-renamed', name: 'old-name', type: 'apikey', apiKey: 'sk-renamed-key' };
+  const am = new AccountManager([{ ...start }], 0.98);
+  const mem = { accounts: [{ ...start }] };
+  const renamed = { ...start, name: 'new-name' };
+  await syncAccountsFromDisk({ accounts: [renamed] }, mem, am);
+  assert.equal(am.accounts[0].name, 'new-name');
+  assert.deepEqual(mem.accounts.map(acct => acct.name), ['new-name']);
+  assert.deepEqual(mergeAccountsForSave(mem.accounts, am.accounts, [renamed]).map(acct => acct.name), ['new-name']);
 });

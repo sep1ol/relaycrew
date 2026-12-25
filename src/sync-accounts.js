@@ -194,6 +194,7 @@ export async function syncAccountsFromDisk(diskConfig, memConfig, accountManager
     // the running account too. Delete-on-absence keeps the saved JSON clean,
     // the same shape a hand edit produces.
     if (cfgAcct) {
+      if (diskAcct.name) cfgAcct.name = diskAcct.name;
       if (diskAcct.owner) cfgAcct.owner = { ...diskAcct.owner }; else delete cfgAcct.owner;
       if (diskAcct.disabledBy) cfgAcct.disabledBy = diskAcct.disabledBy; else delete cfgAcct.disabledBy;
       if (diskAcct.upstream) cfgAcct.upstream = diskAcct.upstream; else delete cfgAcct.upstream;
