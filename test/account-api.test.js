@@ -264,3 +264,15 @@ test('a member removes a row whose administrator mark is left over while the row
   assert.equal((await f.request('/relaycrew/reload', 'admin-secret', {})).status, 200);
   assert.equal((await f.request('/relaycrew/accounts/remove', 'alice-key', { id: alice })).status, 200);
 });
+
+test('a member disables, enables and removes an enabled account whose administrator mark was left over, with 200 on each', async t => {
+  const f = await fixture(t);
+  const alice = await addMemberAccount(f, 'alice-key', 'alice', 'pool');
+  const disk = await loadConfig();
+  disk.accounts.find(account => account.id === alice).disabledBy = 'admin';
+  await writeFile(f.path, JSON.stringify(disk));
+  assert.equal((await f.request('/relaycrew/reload', 'admin-secret', {})).status, 200);
+  assert.equal((await f.request('/relaycrew/accounts/update', 'alice-key', { id: alice, disabled: true })).status, 200);
+  assert.equal((await f.request('/relaycrew/accounts/update', 'alice-key', { id: alice, disabled: false })).status, 200);
+  assert.equal((await f.request('/relaycrew/accounts/remove', 'alice-key', { id: alice })).status, 200);
+});

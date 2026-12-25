@@ -35,13 +35,27 @@ test('the page path marks an owned account when an administrator disables it, an
   assert.deepEqual([config.accounts[0].disabled, config.accounts[0].disabledBy], [undefined, undefined]);
 });
 
-test('a member disabling their own account sets no mark and leaves an existing one alone', () => {
+test('a member disabling their own account sets no mark', () => {
   const config = fleet();
   applyAccountAction(config, alice, { action: 'update', id: 'owned', disabled: true });
   assert.equal(config.accounts[0].disabledBy, undefined);
+});
+
+test('a member disable leaves the mark of a row an administrator disabled', () => {
+  const config = fleet();
+  config.accounts[0].disabled = true;
   config.accounts[0].disabledBy = 'admin';
   applyAccountAction(config, alice, { action: 'update', id: 'owned', disabled: true });
-  assert.equal(config.accounts[0].disabledBy, 'admin');
+  assert.deepEqual([config.accounts[0].disabled, config.accounts[0].disabledBy], [true, 'admin']);
+});
+
+test('a member disable clears a leftover mark on an enabled row, so the member can enable and remove the account', () => {
+  const config = fleet();
+  config.accounts[0].disabledBy = 'admin';
+  applyAccountAction(config, alice, { action: 'update', id: 'owned', disabled: true });
+  assert.equal(config.accounts[0].disabledBy, undefined);
+  applyAccountAction(config, alice, { action: 'update', id: 'owned', disabled: false });
+  assert.deepEqual(applyAccountAction(config, alice, { action: 'remove', id: 'owned' }), { removed: 'owned' });
 });
 
 test('a member may remove a row whose mark is left over while the row is not disabled', () => {

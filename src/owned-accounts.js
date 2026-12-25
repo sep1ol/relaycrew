@@ -87,7 +87,10 @@ export function applyAccountAction(config, actor, action) {
   if (action.disabled !== undefined) {
     if (!action.disabled && actor.kind === 'member' && isAdminDisabled(row)) throw new AccountActionError('An administrator disabled this account.', 403);
     if (actor.kind === 'admin') setDisabledByAdmin(row, action.disabled);
-    else if (action.disabled) row.disabled = true;
+    else if (action.disabled) {
+      if (!isAdminDisabled(row)) delete row.disabledBy;
+      row.disabled = true;
+    }
     else {
       delete row.disabled;
       delete row.disabledBy;
