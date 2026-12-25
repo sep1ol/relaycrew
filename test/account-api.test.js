@@ -187,3 +187,40 @@ test('account routes return 404 outside team mode', async t => {
   assert.equal((await f.request('/relaycrew/accounts', 'admin-secret')).status, 404);
   assert.equal((await f.request('/relaycrew/accounts/login', 'admin-secret', { provider: 'claude', sharing: 'pool' })).status, 404);
 });
+
+test('a member cannot remove an account an administrator disabled, while the administrator and the member who disabled their own account still can', async t => {
+  const f = await fixture(t);
+  const alice = await addMemberAccount(f, 'alice-key', 'alice', 'pool');
+  const own = await addMemberAccount(f, 'alice-key', 'alice-second', 'private');
+  assert.equal((await f.request('/relaycrew/accounts/update', 'admin-secret', { id: alice, disabled: true })).status, 200);
+  assert.equal((await f.request('/relaycrew/accounts/update', 'alice-key', { id: own, disabled: true })).status, 200);
+  const refused = await f.request('/relaycrew/accounts/remove', 'alice-key', { id: alice });
+  assert.equal(refused.status, 403);
+  assert.deepEqual(refused.body, { ok: false, error: 'An administrator disabled this account.' });
+  const row = (await loadConfig()).accounts.find(account => account.id === alice);
+  assert.deepEqual([row.disabled, row.disabledBy], [true, 'admin']);
+  assert.equal(f.manager.accounts.length, 2);
+  const selfDisabled = await f.request('/relaycrew/accounts/remove', 'alice-key', { id: own });
+  assert.equal(selfDisabled.status, 200);
+  assert.equal(selfDisabled.body.removed, own);
+  const byAdmin = await f.request('/relaycrew/accounts/remove', 'admin-secret', { id: alice });
+  assert.equal(byAdmin.status, 200);
+  assert.equal(byAdmin.body.removed, alice);
+  assert.deepEqual((await loadConfig()).accounts, []);
+});
+
+test('a new sign-in to an account an administrator disabled keeps it disabled and still refuses its removal to the owner', async t => {
+  const f = await fixture(t);
+  const alice = await addMemberAccount(f, 'alice-key', 'alice', 'pool');
+  assert.equal((await f.request('/relaycrew/accounts/update', 'admin-secret', { id: alice, disabled: true })).status, 200);
+  const login = await f.request('/relaycrew/accounts/login', 'alice-key', { provider: 'codex', sharing: 'pool' });
+  const again = await f.request('/relaycrew/accounts/login/complete', 'alice-key', { id: login.body.login.id, code: 'alice' });
+  assert.equal(again.status, 200);
+  assert.equal(again.body.action, 'updated');
+  const row = (await loadConfig()).accounts.find(account => account.id === alice);
+  assert.deepEqual([row.disabled, row.disabledBy, row.owner?.name], [true, 'admin', 'alice']);
+  assert.equal(f.manager.accounts.find(account => account.id === alice)?.disabled, true);
+  const refused = await f.request('/relaycrew/accounts/remove', 'alice-key', { id: alice });
+  assert.equal(refused.status, 403);
+  assert.deepEqual([(await loadConfig()).accounts.length, f.manager.accounts.length], [1, 1]);
+});
