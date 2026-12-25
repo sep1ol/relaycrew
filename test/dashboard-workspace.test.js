@@ -422,6 +422,45 @@ test('owned account controls use stable IDs and removal confirmation; Team picke
   await fleet.answer(200, { ...fleet.status, accounts: [] });
 });
 
+test('administrator sees Remove on every account row and the removal dialog names the account, its provider and a last working account', async () => {
+  const admin = boot({ locale: null, live: true, hash: '#accounts' });
+  const rows = [
+    { id: 'operator', name: 'Operator account', provider: 'anthropic', owner: null, sharing: 'operator', disabled: false },
+    { id: 'shared', name: 'Shared account', provider: 'anthropic', owner: 'marina', sharing: 'pool', disabled: false },
+    { id: 'codex', name: 'Codex account', provider: 'codex', owner: null, sharing: 'operator', disabled: false },
+  ];
+  const status = rows.map(({ id, name, provider, disabled }) => ({ id, name, provider, type: 'oauth', disabled }));
+  status[0].disabled = true;
+  await admin.answer(200, { ...admin.status, accounts: status });
+  await admin.answer(200, { accounts: rows }); await admin.answer(200, emptyPool);
+  const cards = admin.$('accounts').querySelectorAll('div.card');
+  assert.equal(cards.length, 3);
+  assert.deepEqual(cards.map(card => card.querySelectorAll('button').some(button => button.textContent === 'Remove')), [true, true, true]);
+
+  cards[1].querySelectorAll('button').find(button => button.textContent === 'Remove').fire('click');
+  assert.equal(admin.$('accountRemoveDialog').open, true);
+  assert.equal(admin.$('accountRemoveTitle').textContent, 'Remove Shared account from Claude?');
+  assert.equal(admin.$('accountRemoveLast').textContent, 'This is the last working Claude account in the pool.');
+  assert.equal(admin.$('accountRemoveLast').hidden, false);
+  assert.equal(admin.$('accountRemoveConfirm').disabled, false);
+  admin.$('accountRemoveDialog').querySelectorAll('button').find(button => button.textContent === 'Cancel').fire('click');
+
+  cards[0].querySelectorAll('button').find(button => button.textContent === 'Remove').fire('click');
+  assert.equal(admin.$('accountRemoveTitle').textContent, 'Remove Operator account from Claude?');
+  assert.equal(admin.$('accountRemoveLast').hidden, true);
+  assert.equal(admin.$('accountRemoveConfirm').disabled, false);
+});
+
+test('member sees no Remove control in the fleet view, only on accounts it owns', async () => {
+  const member = memberPage();
+  await member.answer(200, { accounts: [ownAccount()] });
+  await member.answer(200, emptyPool);
+  const card = member.document.createElement('div');
+  assert.equal(member.window.RelayWorkspace.accountControls({ id: 'operator', name: 'Operator account', provider: 'anthropic' }, card), false);
+  assert.deepEqual(card.querySelectorAll('button').map(button => button.textContent), []);
+  assert.equal(member.$('myAccountsContent').querySelectorAll('button').filter(button => button.textContent === 'Remove').length, 1);
+});
+
 test('browser team conflict refreshes revision without losing the edit draft', async () => {
   const page = boot(); await page.answer(200, team());
   const edit = page.$('teamContent').querySelectorAll('button').find(button => button.textContent === 'Editar'); await edit.fire('click');

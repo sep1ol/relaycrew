@@ -58,7 +58,6 @@ export function manageableRow(config, actor, id) {
 export function applyAccountAction(config, actor, action) {
   const row = manageableRow(config, actor, action.id);
   if (action.action === 'remove') {
-    if (!row.owner) throw new AccountActionError('Remove operator accounts with relaycrew remove.');
     const accounts = config.accounts ?? [];
     accounts.splice(accounts.indexOf(row), 1);
     return { removed: row.id };

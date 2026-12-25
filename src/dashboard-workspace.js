@@ -5,7 +5,7 @@
  * @typedef {{requests?: number, connections?: number, inputTokens?: number, outputTokens?: number}} UsageCounters
  * @typedef {UsageCounters & {windows?: Record<string, UsageCounters>}} UsageEntry
  * @typedef {{kind?: string, refused?: string[]}} WorkspaceCaller
- * @typedef {{id?: string|null, name: string, provider?: string, disabled?: boolean, unavailable?: boolean}} WorkspaceAccount
+ * @typedef {{id?: string|null, name: string, provider?: string, disabled?: boolean, status?: string, unavailable?: string|boolean|null}} WorkspaceAccount
  * @typedef {{id?: string, session: string, account: string}} SessionPin
  * @typedef {Object} WorkspaceStatus
  * @property {boolean} [dashboardPreview]
@@ -637,14 +637,26 @@ function bootWorkspace(document, window, fetch, localStorage, helpers, i18n) {
       var share = button(account.sharing === 'private' ? t('Share with the pool') : t('Make private'), function () { return changeAccount(account, { sharing: account.sharing === 'private' ? 'pool' : 'private' }); });
       share.disabled = state.accountBusy; actions.appendChild(share);
     }
+    actions.appendChild(removeButton(account));
+    actions.querySelectorAll('button').forEach(/** @param {any} control @param {number} index */ function (control, index) { control.setAttribute('data-workspace-focus', JSON.stringify(['account', account.id, index])); });
+    return actions;
+  }
+  /** @param {TeamAccount} account */
+  function removeButton(account) {
     var remove = button(t('Remove'), function () {
       if (state.accountBusy) return;
       state.removing = account; renderAccountRemoval(); message('accountRemoveError', function () { return ''; }); $('accountRemoveDialog').showModal();
     });
     remove.setAttribute('aria-label', t('Remove {account}', { account: account.name }));
-    remove.disabled = state.accountBusy; actions.appendChild(remove);
-    actions.querySelectorAll('button').forEach(/** @param {any} control @param {number} index */ function (control, index) { control.setAttribute('data-workspace-focus', JSON.stringify(['account', account.id, index])); });
-    return actions;
+    remove.disabled = state.accountBusy;
+    return remove;
+  }
+  /** @param {string} provider */
+  function providerName(provider) { return provider === 'anthropic' || provider === 'claude' ? 'Claude' : provider === 'codex' ? 'ChatGPT/Codex' : provider === 'grok' ? 'Grok' : provider; }
+  /** True when the account is the only working one of its provider in the fleet. @param {TeamAccount} account */
+  function lastWorkingOf(account) {
+    var working = ((state.status && state.status.accounts) || []).filter(function (entry) { return entry.provider === account.provider && !entry.disabled && !entry.unavailable && entry.status !== 'error'; });
+    return working.length === 1 && working[0].id === account.id;
   }
   /** @param {TeamAccount[]} accounts @param {boolean} owner */
   function accountTable(accounts, owner) {
@@ -655,7 +667,7 @@ function bootWorkspace(document, window, fetch, localStorage, helpers, i18n) {
     var body = node('tbody');
     accounts.forEach(function (account) {
       var row = node('tr');
-      var values = [account.name, account.provider === 'anthropic' || account.provider === 'claude' ? 'Claude' : account.provider === 'codex' ? 'ChatGPT/Codex' : account.provider === 'grok' ? 'Grok' : account.provider];
+      var values = [account.name, providerName(account.provider)];
       if (owner) values.push(account.owner || '');
       values.push(sharingLabel(account), account.disabledBy === 'admin' ? t('Disabled by an administrator') : account.disabled ? t('Disabled') : t('Enabled'));
       values.forEach(function (value) { row.appendChild(node('td', '', value)); });
@@ -837,7 +849,8 @@ function bootWorkspace(document, window, fetch, localStorage, helpers, i18n) {
     var matches = state.accountRows.filter(function (entry) { return account.id ? entry.id === account.id : entry.name === account.name && entry.provider === (account.provider || 'anthropic'); });
     if (matches.length > 1) return true;
     var row = matches[0];
-    if (!row?.owner) return false;
+    if (!row) return false;
+    if (!row.owner) { target.appendChild(removeButton(row)); return false; }
     target.appendChild(node('span', 'muted', t('Owner: {owner}', { owner: row.owner })));
     target.appendChild(node('span', 'muted', t('Sharing: {sharing}', { sharing: sharingLabel(row) })));
     target.appendChild(accountActions(row)); return true;
@@ -863,7 +876,12 @@ function bootWorkspace(document, window, fetch, localStorage, helpers, i18n) {
     if (!memberMode() && window.RelayWorkspace.refresh) window.RelayWorkspace.refresh();
   }
   function renderAccountRemoval() {
-    if (state.removing) $('accountRemoveTitle').textContent = t('Remove {account}?', { account: state.removing.name });
+    var account = state.removing;
+    if (!account) return;
+    $('accountRemoveTitle').textContent = t('Remove {account} from {provider}?', { account: account.name, provider: providerName(account.provider) });
+    var last = lastWorkingOf(account);
+    $('accountRemoveLast').textContent = last ? t('This is the last working {provider} account in the pool.', { provider: providerName(account.provider) }) : '';
+    $('accountRemoveLast').hidden = !last;
   }
   $('accountRemoveConfirm').addEventListener('click', async function () {
     if (!state.removing || state.accountBusy || (!memberMode() && !admin())) return;
